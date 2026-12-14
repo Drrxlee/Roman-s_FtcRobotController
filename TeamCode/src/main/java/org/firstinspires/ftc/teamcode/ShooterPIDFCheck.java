@@ -27,7 +27,11 @@ public class ShooterPIDFCheck extends OpMode {
     private static final double CAMERA_HEIGHT_IN = 15.7;
     private static final double TARGET_POINT_HEIGHT_IN = 37.2;
     private static final double CAMERA_MOUNT_ANGLE_DEG = 35.0;
-    private static final double SHOOTER_TARGET_TICKS_PER_SEC = 1700.0;
+
+    // Distance calibration points, nearest to farthest.
+    // The 32-inch speed is a starting test value.
+    private static final double[] CALIBRATION_DISTANCE_IN = {20.0, 32.0};
+    private static final double[] CALIBRATION_VELOCITY_TPS = {1600.0, 1700.0};
 
     // Matches the active pipeline mapping in BiobuzzAutonomous.
     private static final int BLUE_PIPELINE = 1;
@@ -45,6 +49,7 @@ public class ShooterPIDFCheck extends OpMode {
 
     private boolean shooterOn = false;
     private boolean leftBumperWasDown = false;
+    private double shooterTargetTicksPerSec = CALIBRATION_VELOCITY_TPS[0];
     private String saveStatus = "Log not created yet";
 
     private File logFile;
@@ -112,10 +117,6 @@ public class ShooterPIDFCheck extends OpMode {
             shooterOn = !shooterOn;
         }
 
-        shooterMotor.setVelocity(
-                shooterOn ? SHOOTER_TARGET_TICKS_PER_SEC : 0
-        );
-
         // B = outtake; A = intake. Outtake takes priority.
         if (gamepad1.b) {
             intakeMotor.setPower(-0.3);
@@ -150,7 +151,17 @@ public class ShooterPIDFCheck extends OpMode {
             ty = result.getTy();
             ta = result.getTa();
             distanceInches = estimateDistanceInches(ty);
+
+            if (Double.isFinite(distanceInches)) {
+                shooterTargetTicksPerSec =
+                        shooterVelocityForDistance(distanceInches);
+            }
         }
+
+        // Use the distance-selected speed while the shooter is toggled on.
+        shooterMotor.setVelocity(
+                shooterOn ? shooterTargetTicksPerSec : 0
+        );
 
         PIDFCoefficients pidf = shooterMotor.getPIDFCoefficients(
                 DcMotor.RunMode.RUN_USING_ENCODER
@@ -172,7 +183,7 @@ public class ShooterPIDFCheck extends OpMode {
         telemetry.addData("Shooter", shooterOn ? "ON" : "OFF");
         telemetry.addData(
                 "Target velocity (ticks/s)",
-                shooterOn ? SHOOTER_TARGET_TICKS_PER_SEC : 0
+                shooterOn ? shooterTargetTicksPerSec : 0
         );
         telemetry.addData("Measured velocity (ticks/s)", velocity);
         telemetry.addLine("-------------------------------");
@@ -202,6 +213,29 @@ public class ShooterPIDFCheck extends OpMode {
         telemetry.addData("CSV file", logFile.getAbsolutePath());
         telemetry.addData("Last save", saveStatus);
         telemetry.update();
+    }
+
+    private double shooterVelocityForDistance(double distanceInches) {
+        if (distanceInches <= CALIBRATION_DISTANCE_IN[0]) {
+            return CALIBRATION_VELOCITY_TPS[0];
+        }
+
+        for (int i = 1; i < CALIBRATION_DISTANCE_IN.length; i++) {
+            if (distanceInches <= CALIBRATION_DISTANCE_IN[i]) {
+                double fraction =
+                        (distanceInches - CALIBRATION_DISTANCE_IN[i - 1])
+                                / (CALIBRATION_DISTANCE_IN[i]
+                                - CALIBRATION_DISTANCE_IN[i - 1]);
+
+                return CALIBRATION_VELOCITY_TPS[i - 1]
+                        + fraction * (CALIBRATION_VELOCITY_TPS[i]
+                        - CALIBRATION_VELOCITY_TPS[i - 1]);
+            }
+        }
+
+        return CALIBRATION_VELOCITY_TPS[
+                CALIBRATION_VELOCITY_TPS.length - 1
+                ];
     }
 
     private void createNewLog() {
@@ -273,7 +307,7 @@ public class ShooterPIDFCheck extends OpMode {
                             ta + "," +
                             distanceInches + "," +
                             shooterOn + "," +
-                            (shooterOn ? SHOOTER_TARGET_TICKS_PER_SEC : 0) + "," +
+                            (shooterOn ? shooterTargetTicksPerSec : 0) + "," +
                             velocity + "," +
                             pidf.p + "," +
                             pidf.i + "," +
