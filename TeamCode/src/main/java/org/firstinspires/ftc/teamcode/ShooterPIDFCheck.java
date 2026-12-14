@@ -45,10 +45,9 @@ public class ShooterPIDFCheck extends OpMode {
 
     private boolean shooterOn = false;
     private boolean leftBumperWasDown = false;
-    private String saveStatus = "No sample saved yet";
+    private String saveStatus = "Log not created yet";
 
-    private final File logFile =
-            new File(AppUtil.ROBOT_DATA_DIR, "shooter_pidf_log.csv");
+    private File logFile;
 
     @Override
     public void init() {
@@ -82,6 +81,13 @@ public class ShooterPIDFCheck extends OpMode {
         limelight.pipelineSwitch(selectedPipeline);
         limelight.start();
 
+        // Create a new timestamped log for this OpMode run.
+        logFile = new File(
+                AppUtil.ROBOT_DATA_DIR,
+                "shooter_pidf_log_" + System.currentTimeMillis() + ".csv"
+        );
+        createNewLog();
+
         telemetry.addLine("Left stick: move | Right stick: turn");
         telemetry.addLine("Y: shooter | A: intake | B: outtake | X: transfer up");
         telemetry.addLine("Tap LEFT BUMPER once to save a CSV sample");
@@ -89,6 +95,7 @@ public class ShooterPIDFCheck extends OpMode {
         telemetry.addData("Alliance", allianceColor);
         telemetry.addData("Limelight pipeline", selectedPipeline);
         telemetry.addData("CSV file", logFile.getAbsolutePath());
+        telemetry.addData("CSV status", saveStatus);
         telemetry.update();
     }
 
@@ -197,6 +204,32 @@ public class ShooterPIDFCheck extends OpMode {
         telemetry.update();
     }
 
+    private void createNewLog() {
+        File parent = logFile.getParentFile();
+
+        try {
+            if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                saveStatus = "Could not create log folder";
+                return;
+            }
+
+            try (BufferedWriter writer =
+                         new BufferedWriter(new FileWriter(logFile, false))) {
+                writer.write(
+                        "timeMillis,alliance,pipeline,targetVisible," +
+                                "txDegrees,tyDegrees,targetAreaPercent,distanceInches," +
+                                "shooterOn,targetTicksPerSecond," +
+                                "measuredTicksPerSecond,P,I,D,F,shotSucceeded"
+                );
+                writer.newLine();
+            }
+
+            saveStatus = "New log ready: " + logFile.getName();
+        } catch (IOException e) {
+            saveStatus = "Log creation failed: " + e.getMessage();
+        }
+    }
+
     private double estimateDistanceInches(double tyDegrees) {
         if (CAMERA_HEIGHT_IN <= 0
                 || TARGET_POINT_HEIGHT_IN <= CAMERA_HEIGHT_IN) {
@@ -228,49 +261,29 @@ public class ShooterPIDFCheck extends OpMode {
             double velocity,
             boolean shotSucceeded
     ) {
-        boolean needsHeader = !logFile.exists() || logFile.length() == 0;
+        try (BufferedWriter writer =
+                     new BufferedWriter(new FileWriter(logFile, true))) {
+            writer.write(
+                    System.currentTimeMillis() + "," +
+                            allianceColor + "," +
+                            selectedPipeline + "," +
+                            targetVisible + "," +
+                            tx + "," +
+                            ty + "," +
+                            ta + "," +
+                            distanceInches + "," +
+                            shooterOn + "," +
+                            (shooterOn ? SHOOTER_TARGET_TICKS_PER_SEC : 0) + "," +
+                            velocity + "," +
+                            pidf.p + "," +
+                            pidf.i + "," +
+                            pidf.d + "," +
+                            pidf.f + "," +
+                            shotSucceeded
+            );
+            writer.newLine();
 
-        try {
-            File parent = logFile.getParentFile();
-            if (parent != null && !parent.exists() && !parent.mkdirs()) {
-                saveStatus = "Could not create log folder";
-                return;
-            }
-
-            try (BufferedWriter writer =
-                         new BufferedWriter(new FileWriter(logFile, true))) {
-                if (needsHeader) {
-                    writer.write(
-                            "timeMillis,alliance,pipeline,targetVisible," +
-                                    "txDegrees,tyDegrees,targetAreaPercent,distanceInches," +
-                                    "shooterOn,targetTicksPerSecond," +
-                                    "measuredTicksPerSecond,P,I,D,F,shotSucceeded"
-                    );
-                    writer.newLine();
-                }
-
-                writer.write(
-                        System.currentTimeMillis() + "," +
-                                allianceColor + "," +
-                                selectedPipeline + "," +
-                                targetVisible + "," +
-                                tx + "," +
-                                ty + "," +
-                                ta + "," +
-                                distanceInches + "," +
-                                shooterOn + "," +
-                                (shooterOn ? SHOOTER_TARGET_TICKS_PER_SEC : 0) + "," +
-                                velocity + "," +
-                                pidf.p + "," +
-                                pidf.i + "," +
-                                pidf.d + "," +
-                                pidf.f + "," +
-                                shotSucceeded
-                );
-                writer.newLine();
-            }
-
-            saveStatus = "Saved sample to shooter_pidf_log.csv";
+            saveStatus = "Saved sample to " + logFile.getName();
         } catch (IOException e) {
             saveStatus = "Save failed: " + e.getMessage();
         }
