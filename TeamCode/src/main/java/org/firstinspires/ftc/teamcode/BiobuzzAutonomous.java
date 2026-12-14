@@ -55,6 +55,10 @@ public class BiobuzzAutonomous extends OpMode{
         pedroPathTelemetry = new PedroPathTelemetry(telemetry, follower, allianceColor);
         pedroPather = new PedroPather(TeamPoses.canonicalColor,allianceColor, PedroPather::FlipRoutineAlliancesOnOppositeSides);
         limeLightHardware = new LimeLightHardware(this, allianceColor == AllianceColor.BLUE ? 1 : 2);
+
+// TURRET DRAFT ONLY: the active line above currently maps BLUE=1, RED=2.
+// Replace it with this line when enabling the requested RED=1, BLUE=2 mapping:
+// limeLightHardware = new LimeLightHardware(this, allianceColor == AllianceColor.RED ? 1 : 2);
         actions = startingSide == StartingSide.HIVEDOWN ? new HiveDownActions(robotHardware, pedroMotion, pedroPather, limeLightHardware)
                 : new HiveUpAction(robotHardware, pedroMotion, pedroPather, limeLightHardware);
 
@@ -66,6 +70,10 @@ public class BiobuzzAutonomous extends OpMode{
     @Override
     public void loop() {
         limeLightHardware.getLimelightResult();
+
+// TURRET DRAFT ONLY: replace the discarded result read above with these two lines.
+// LLResult turretResult = limeLightHardware.getLimelightResult();
+// robotHardware.updateTurretAim(turretResult);
         follower.update();
         pedroPathTelemetry.pathTelemetry(actions.GetMessage());
         if(timeToPark()){
@@ -81,6 +89,8 @@ public class BiobuzzAutonomous extends OpMode{
     }
 
     public void stop() {
+// TURRET DRAFT ONLY: stop the turret when Autonomous ends.
+// robotHardware.stopTurret();
         PedroTeleopData.startingPose = follower.pose();
         PedroTeleopData.allianceColor = allianceColor;
     }

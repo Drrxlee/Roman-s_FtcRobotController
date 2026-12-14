@@ -11,6 +11,9 @@ import org.firstinspires.ftc.teamcode.teamPedroPathing.TeamPoses;
 import org.lhssa.ftc.teamcode.pedroPathing.PedroPather;
 import org.lhssa.ftc.teamcode.pedroPathing.PedroTeleopData;
 
+// TURRET DRAFT ONLY: uncomment with the teleop Limelight setup below.
+// import org.lhssa.ftc.teamcode.pedroPathing.AllianceColor;
+
 import com.pedropathing.paths.Path;
 
 import com.pedropathing.api.Paths;
@@ -24,11 +27,18 @@ public class BiobuzzTeleOp extends OpMode {
     private Timer timer;
     private final double TICKS_PER_REV = 28.0;
 
+// TURRET DRAFT ONLY
+// private LimeLightHardware turretLimelight;
+
     @Override
     public void init() {
         follower = Constants.create(hardwareMap);
 
         robotHardware = new RobotHardware(this);
+
+// TURRET DRAFT ONLY: requested Limelight pipelines are RED = 1 and BLUE = 2.
+// int turretPipeline = PedroTeleopData.allianceColor == AllianceColor.RED ? 1 : 2;
+// turretLimelight = new LimeLightHardware(this, turretPipeline);
         timer = new Timer();
         pedroPather = new PedroPather(TeamPoses.canonicalColor, PedroTeleopData.allianceColor,
                 PedroPather::FlipRoutineAlliancesOnOppositeSides);
@@ -42,6 +52,9 @@ public class BiobuzzTeleOp extends OpMode {
                 -gamepad1.left_stick_x
         );
         follower.update();
+
+// TURRET DRAFT ONLY: use the turret-mounted Limelight to keep the hive tag centered.
+// robotHardware.updateTurretAim(turretLimelight.getLimelightResult());
 
         if (gamepad1.yWasPressed()) {
             shooterState = !shooterState;
@@ -101,6 +114,13 @@ public class BiobuzzTeleOp extends OpMode {
             Pose endPose = pedroPather.normalizePose(TeamPoses.startHiveUpPose);
             return Paths.line(startPose, endPose).linear(startPose, endPose);
     }
+// TURRET DRAFT ONLY: stop the turret when TeleOp ends.
+// @Override
+// public void stop() {
+//     if (robotHardware != null) {
+//         robotHardware.stopTurret();
+//     }
+// }
     private Path fromHeretoPark(){
         return Paths.line(follower.pose(),pedroPather.normalizePose(TeamPoses.parkPose));
 
