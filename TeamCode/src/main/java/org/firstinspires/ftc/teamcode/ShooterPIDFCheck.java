@@ -64,10 +64,10 @@ public class ShooterPIDFCheck extends OpMode {
         telemetry.addData("Target (ticks/s)", shooterOn ? 1700 : 0);
         telemetry.addData("Measured velocity (ticks/s)", velocity);
         telemetry.addLine("-------------------------------");
-        telemetry.addData("P", pidf.p);
-        telemetry.addData("I", pidf.i);
-        telemetry.addData("D", pidf.d);
-        telemetry.addData("F", pidf.f);
+        telemetry.addData("P", pidf.p);  // speeds up or slows down the flywheel based on current RPM error
+        telemetry.addData("I", pidf.i); // corrects steady-state RPM droop over time
+        telemetry.addData("D", pidf.d); // dampens overshoot based on how fast RPM error is changing
+        telemetry.addData("F", pidf.f); // Feedforward gain: scales directly with target velocity to hold flywheel speed
         telemetry.addData("CSV", saveStatus);
         telemetry.update();
     }
