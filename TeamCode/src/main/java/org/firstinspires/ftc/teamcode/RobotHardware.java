@@ -101,9 +101,16 @@ public class RobotHardware {
         transferUp.setPower(-1);
 
     }
-    public void shooterON(){shooterMotor.setPower(0.66);}
-    public void shooterOFF(){shooterMotor.setPower(0);}
+    public void shooterON(){shooterMotor.setVelocity(1700);}
+    public void shooterOFF(){shooterMotor.setVelocity(0);}
 
+    // Shooter motor Tuner
+    public void reportShooterPIDF() {
+        PIDFCoefficients pidf = shooterMotor.getPIDFCoefficients(
+                DcMotor.RunMode.RUN_USING_ENCODER
+        );
+
+    }
 
 
     // ---------------- LIMELIGHT ----------------
