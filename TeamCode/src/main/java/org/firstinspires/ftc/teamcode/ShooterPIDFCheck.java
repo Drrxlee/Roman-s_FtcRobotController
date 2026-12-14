@@ -1,26 +1,51 @@
 package org.firstinspires.ftc.teamcode;
 
 import com.pedropathing.follower.Follower;
+import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.teamPedroPathing.Constants;
+import org.lhssa.ftc.teamcode.pedroPathing.AllianceColor;
+import org.lhssa.ftc.teamcode.pedroPathing.PedroTeleopData;
 
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
 
-@TeleOp(name = "Shooter PIDF Check", group = "test")
+@TeleOp(name = "Shooter PIDF Check", group = "Test")
 public class ShooterPIDFCheck extends OpMode {
+    private static final double CAMERA_HEIGHT_IN = 15.7;
+    private static final double TARGET_POINT_HEIGHT_IN = 37.2;
+    private static final double CAMERA_MOUNT_ANGLE_DEG = 35.0;
+    private static final double SHOOTER_TARGET_TICKS_PER_SEC = 1700.0;
+
+    // Matches the active pipeline mapping in BiobuzzAutonomous.
+    private static final int BLUE_PIPELINE = 1;
+    private static final int RED_PIPELINE = 2;
+
     private DcMotorEx shooterMotor;
+    private DcMotorEx intakeMotor;
+    private DcMotor transferIn;
+    private DcMotor transferUp;
+    private Limelight3A limelight;
     private Follower follower;
+
+    private AllianceColor allianceColor = AllianceColor.RED;
+    private int selectedPipeline = RED_PIPELINE;
+
     private boolean shooterOn = false;
-    private String saveStatus = "Press A to save a CSV row";
+    private boolean leftBumperWasDown = false;
+    private String saveStatus = "No sample saved yet";
 
     private final File logFile =
             new File(AppUtil.ROBOT_DATA_DIR, "shooter_pidf_log.csv");
@@ -30,9 +55,40 @@ public class ShooterPIDFCheck extends OpMode {
         follower = Constants.create(hardwareMap);
 
         shooterMotor = hardwareMap.get(DcMotorEx.class, "shooterMotor");
+        shooterMotor.setDirection(DcMotorSimple.Direction.REVERSE);
         shooterMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
 
-        telemetry.addLine("Y: toggle shooter | A: save readings");
+        intakeMotor = hardwareMap.get(DcMotorEx.class, "intakeMotor");
+        intakeMotor.setDirection(DcMotorSimple.Direction.FORWARD);
+
+        transferIn = hardwareMap.get(DcMotor.class, "transferIn");
+        transferIn.setDirection(DcMotorSimple.Direction.FORWARD);
+
+        transferUp = hardwareMap.get(DcMotor.class, "transferUp");
+        transferUp.setDirection(DcMotorSimple.Direction.FORWARD);
+
+        limelight = hardwareMap.get(Limelight3A.class, "limelight");
+
+        // Use the alliance selected in autonomous; default to red if unset.
+        if (PedroTeleopData.allianceColor != null) {
+            allianceColor = PedroTeleopData.allianceColor;
+        }
+
+        selectedPipeline =
+                allianceColor == AllianceColor.BLUE
+                        ? BLUE_PIPELINE
+                        : RED_PIPELINE;
+
+        limelight.pipelineSwitch(selectedPipeline);
+        limelight.start();
+
+        telemetry.addLine("Left stick: move | Right stick: turn");
+        telemetry.addLine("Y: shooter | A: intake | B: outtake | X: transfer up");
+        telemetry.addLine("Tap LEFT BUMPER once to save a CSV sample");
+        telemetry.addLine("Hold RIGHT BUMPER while saving to mark shot successful");
+        telemetry.addData("Alliance", allianceColor);
+        telemetry.addData("Limelight pipeline", selectedPipeline);
+        telemetry.addData("CSV file", logFile.getAbsolutePath());
         telemetry.update();
     }
 
@@ -49,30 +105,129 @@ public class ShooterPIDFCheck extends OpMode {
             shooterOn = !shooterOn;
         }
 
-        shooterMotor.setVelocity(shooterOn ? 1700 : 0);
+        shooterMotor.setVelocity(
+                shooterOn ? SHOOTER_TARGET_TICKS_PER_SEC : 0
+        );
+
+        // B = outtake; A = intake. Outtake takes priority.
+        if (gamepad1.b) {
+            intakeMotor.setPower(-0.3);
+            transferIn.setPower(-0.5);
+        } else if (gamepad1.a) {
+            intakeMotor.setVelocity(200, AngleUnit.DEGREES);
+            transferIn.setPower(1);
+        } else {
+            intakeMotor.setPower(0);
+            transferIn.setPower(0);
+        }
+
+        // B = reverse transfer; X = transfer upward.
+        if (gamepad1.b) {
+            transferUp.setPower(-1);
+        } else if (gamepad1.x) {
+            transferUp.setPower(1);
+        } else {
+            transferUp.setPower(0);
+        }
+
+        LLResult result = limelight.getLatestResult();
+        boolean targetVisible = result != null && result.isValid();
+
+        double tx = Double.NaN;
+        double ty = Double.NaN;
+        double ta = Double.NaN;
+        double distanceInches = Double.NaN;
+
+        if (targetVisible) {
+            tx = result.getTx();
+            ty = result.getTy();
+            ta = result.getTa();
+            distanceInches = estimateDistanceInches(ty);
+        }
 
         PIDFCoefficients pidf = shooterMotor.getPIDFCoefficients(
                 DcMotor.RunMode.RUN_USING_ENCODER
         );
         double velocity = shooterMotor.getVelocity();
 
-        if (gamepad1.aWasPressed()) {
-            saveReadings(pidf, velocity);
+        // Save once per left bumper press.
+        boolean leftBumperDown = gamepad1.left_bumper;
+        if (leftBumperDown && !leftBumperWasDown) {
+            saveReadings(
+                    targetVisible, tx, ty, ta, distanceInches,
+                    pidf, velocity, gamepad1.right_bumper
+            );
         }
+        leftBumperWasDown = leftBumperDown;
 
+        telemetry.addData("Alliance", allianceColor);
+        telemetry.addData("Limelight pipeline", selectedPipeline);
         telemetry.addData("Shooter", shooterOn ? "ON" : "OFF");
-        telemetry.addData("Target (ticks/s)", shooterOn ? 1700 : 0);
+        telemetry.addData(
+                "Target velocity (ticks/s)",
+                shooterOn ? SHOOTER_TARGET_TICKS_PER_SEC : 0
+        );
         telemetry.addData("Measured velocity (ticks/s)", velocity);
         telemetry.addLine("-------------------------------");
-        telemetry.addData("P", pidf.p);  // speeds up or slows down the flywheel based on current RPM error
-        telemetry.addData("I", pidf.i); // corrects steady-state RPM droop over time
-        telemetry.addData("D", pidf.d); // dampens overshoot based on how fast RPM error is changing
-        telemetry.addData("F", pidf.f); // Feedforward gain: scales directly with target velocity to hold flywheel speed
-        telemetry.addData("CSV", saveStatus);
+        telemetry.addData("P", pidf.p);
+        telemetry.addData("I", pidf.i);
+        telemetry.addData("D", pidf.d);
+        telemetry.addData("F", pidf.f);
+        telemetry.addLine("-------------------------------");
+
+        if (targetVisible) {
+            telemetry.addData("Limelight", "Target found");
+            telemetry.addData("tx (degrees)", tx);
+            telemetry.addData("ty (degrees)", ty);
+            telemetry.addData("ta (percent)", ta);
+
+            if (Double.isFinite(distanceInches)) {
+                telemetry.addData("Estimated distance (in)", distanceInches);
+            } else {
+                telemetry.addData("Estimated distance", "Check height settings");
+            }
+        } else {
+            telemetry.addData("Limelight", "No valid target");
+        }
+
+        telemetry.addLine("CSV: tap LEFT BUMPER once to save a sample");
+        telemetry.addLine("Hold RIGHT BUMPER during save if the shot succeeded");
+        telemetry.addData("CSV file", logFile.getAbsolutePath());
+        telemetry.addData("Last save", saveStatus);
         telemetry.update();
     }
 
-    private void saveReadings(PIDFCoefficients pidf, double velocity) {
+    private double estimateDistanceInches(double tyDegrees) {
+        if (CAMERA_HEIGHT_IN <= 0
+                || TARGET_POINT_HEIGHT_IN <= CAMERA_HEIGHT_IN) {
+            return Double.NaN;
+        }
+
+        double angleToTargetDegrees = CAMERA_MOUNT_ANGLE_DEG + tyDegrees;
+        double tangent = Math.tan(Math.toRadians(angleToTargetDegrees));
+
+        if (tangent <= 0) {
+            return Double.NaN;
+        }
+
+        double distance =
+                (TARGET_POINT_HEIGHT_IN - CAMERA_HEIGHT_IN) / tangent;
+
+        return distance > 0 && Double.isFinite(distance)
+                ? distance
+                : Double.NaN;
+    }
+
+    private void saveReadings(
+            boolean targetVisible,
+            double tx,
+            double ty,
+            double ta,
+            double distanceInches,
+            PIDFCoefficients pidf,
+            double velocity,
+            boolean shotSucceeded
+    ) {
         boolean needsHeader = !logFile.exists() || logFile.length() == 0;
 
         try {
@@ -86,34 +241,38 @@ public class ShooterPIDFCheck extends OpMode {
                          new BufferedWriter(new FileWriter(logFile, true))) {
                 if (needsHeader) {
                     writer.write(
-                            "timeMillis,shooterOn,targetTicksPerSecond," +
-                                    "measuredTicksPerSecond,P,I,D,F"
+                            "timeMillis,alliance,pipeline,targetVisible," +
+                                    "txDegrees,tyDegrees,targetAreaPercent,distanceInches," +
+                                    "shooterOn,targetTicksPerSecond," +
+                                    "measuredTicksPerSecond,P,I,D,F,shotSucceeded"
                     );
                     writer.newLine();
                 }
 
                 writer.write(
                         System.currentTimeMillis() + "," +
+                                allianceColor + "," +
+                                selectedPipeline + "," +
+                                targetVisible + "," +
+                                tx + "," +
+                                ty + "," +
+                                ta + "," +
+                                distanceInches + "," +
                                 shooterOn + "," +
-                                (shooterOn ? 1700 : 0) + "," +
+                                (shooterOn ? SHOOTER_TARGET_TICKS_PER_SEC : 0) + "," +
                                 velocity + "," +
                                 pidf.p + "," +
                                 pidf.i + "," +
                                 pidf.d + "," +
-                                pidf.f
+                                pidf.f + "," +
+                                shotSucceeded
                 );
                 writer.newLine();
             }
 
-            saveStatus = "Saved: " + logFile.getAbsolutePath();
+            saveStatus = "Saved sample to shooter_pidf_log.csv";
         } catch (IOException e) {
             saveStatus = "Save failed: " + e.getMessage();
         }
     }
 }
-
-/*
-1. Stop the OpMode and connect the Control Hub to your computer with a USB-C data cable.
-2. Open the Control Hub’s internal storage in a file browser that supports Android file transfer.
-3. Open FIRST → robotData and copy shooter_pidf_log.csv.
-*/
