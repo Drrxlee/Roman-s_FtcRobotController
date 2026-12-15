@@ -22,21 +22,38 @@ import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
 
-@TeleOp(name = "Shooter PIDF Check", group = "Test")
+@TeleOp
 public class ShooterPIDFCheck extends OpMode {
+
+    // THIS IS NEEDED DON'T CHANGE
     private static final double CAMERA_HEIGHT_IN = 15.7;
     private static final double TARGET_POINT_HEIGHT_IN = 37.2;
     private static final double CAMERA_MOUNT_ANGLE_DEG = 35.0;
 
-    // Distance calibration points, nearest to farthest.
-    // The 32-inch speed is a starting test value.
-    private static final double[] CALIBRATION_DISTANCE_IN = {20.0, 32.0};
-    private static final double[] CALIBRATION_VELOCITY_TPS = {1600.0, 1700.0};
+    /* | What you observe | What to change |
+| Speed stays below target | Feedforward may be too low; test a small increase in F |
+
+| Speed takes too long to recover after launching a ball | The response may be too weak; test a small increase in P |
+
+| Speed overshoots or oscillates around the target | Test reducing P; if the overshoot happens after a ball launch, also investigate I |
+
+| Speed is stable at target, but the ball flies too far | Lower the speed in the distance table |
+*/
+    private static final double SHOOTER_P = 10.0;
+    private static final double SHOOTER_I = 3.0;
+    private static final double SHOOTER_D = 0.0;
+    private static final double SHOOTER_F = 0.0;
+
+// Distance calibration points, nearest to farthest. Along with some in between for fine-tuning.
+
+    private static final double[] CALIBRATION_DISTANCE_IN = {20.0, 25.0, 32.0, 36.0, 40.0};
+    private static final double[] CALIBRATION_VELOCITY_TPS = {1000.0, 1080,  1150, 1235, 1400};
 
     // Matches the active pipeline mapping in BiobuzzAutonomous.
     private static final int BLUE_PIPELINE = 1;
     private static final int RED_PIPELINE = 2;
 
+    // privately stated because I don't remember how to not to int other things
     private DcMotorEx shooterMotor;
     private DcMotorEx intakeMotor;
     private DcMotor transferIn;
@@ -61,6 +78,9 @@ public class ShooterPIDFCheck extends OpMode {
         shooterMotor = hardwareMap.get(DcMotorEx.class, "shooterMotor");
         shooterMotor.setDirection(DcMotorSimple.Direction.REVERSE);
         shooterMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        shooterMotor.setVelocityPIDFCoefficients(
+                SHOOTER_P, SHOOTER_I, SHOOTER_D, SHOOTER_F
+        );
 
         intakeMotor = hardwareMap.get(DcMotorEx.class, "intakeMotor");
         intakeMotor.setDirection(DcMotorSimple.Direction.FORWARD);
@@ -95,10 +115,13 @@ public class ShooterPIDFCheck extends OpMode {
 
         telemetry.addLine("Left stick: move | Right stick: turn");
         telemetry.addLine("Y: shooter | A: intake | B: outtake | X: transfer up");
+        telemetry.addLine("------------------------------------");
         telemetry.addLine("Tap LEFT BUMPER once to save a CSV sample");
         telemetry.addLine("Hold RIGHT BUMPER while saving to mark shot successful");
+        telemetry.addLine("------------------------------------");
         telemetry.addData("Alliance", allianceColor);
         telemetry.addData("Limelight pipeline", selectedPipeline);
+        telemetry.addLine("------------------------------------");
         telemetry.addData("CSV file", logFile.getAbsolutePath());
         telemetry.addData("CSV status", saveStatus);
         telemetry.update();
@@ -138,6 +161,7 @@ public class ShooterPIDFCheck extends OpMode {
             transferUp.setPower(0);
         }
 
+        // could be called in LimeLightHardware
         LLResult result = limelight.getLatestResult();
         boolean targetVisible = result != null && result.isValid();
 
@@ -168,7 +192,7 @@ public class ShooterPIDFCheck extends OpMode {
         );
         double velocity = shooterMotor.getVelocity();
 
-        // Save once per left bumper press.
+        // Save once per left bumper press. lwk not needed anymore, this is just for fine-tuning
         boolean leftBumperDown = gamepad1.left_bumper;
         if (leftBumperDown && !leftBumperWasDown) {
             saveReadings(
@@ -195,9 +219,9 @@ public class ShooterPIDFCheck extends OpMode {
 
         if (targetVisible) {
             telemetry.addData("Limelight", "Target found");
-            telemetry.addData("tx (degrees)", tx);
-            telemetry.addData("ty (degrees)", ty);
-            telemetry.addData("ta (percent)", ta);
+            telemetry.addData("tx (degrees)", tx); // I don't even know, we don't use this thought
+            telemetry.addData("ty (degrees)", ty); // how far away something is: max is 40 (right Now)
+            telemetry.addData("ta (percent)", ta); // kind of like a crosshair, you want it to be 0 or close to it
 
             if (Double.isFinite(distanceInches)) {
                 telemetry.addData("Estimated distance (in)", distanceInches);
@@ -238,6 +262,7 @@ public class ShooterPIDFCheck extends OpMode {
                 ];
     }
 
+    // fine-tuning and makes a log you can get off the robot using data cord, ask roman for more
     private void createNewLog() {
         File parent = logFile.getParentFile();
 
@@ -264,6 +289,8 @@ public class ShooterPIDFCheck extends OpMode {
         }
     }
 
+
+    // the alg used to find the velocity for the shooter motor
     private double estimateDistanceInches(double tyDegrees) {
         if (CAMERA_HEIGHT_IN <= 0
                 || TARGET_POINT_HEIGHT_IN <= CAMERA_HEIGHT_IN) {
@@ -284,7 +311,7 @@ public class ShooterPIDFCheck extends OpMode {
                 ? distance
                 : Double.NaN;
     }
-
+    //more log stuff, this is in fact ChatGPT
     private void saveReadings(
             boolean targetVisible,
             double tx,
